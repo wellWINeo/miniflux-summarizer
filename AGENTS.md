@@ -98,12 +98,12 @@ Execution flow: CLI → config and preset loading → fetch entries → filter �
 The JSON configuration has three top-level sections:
 
 - `miniflux`: `base_url` and `api_key`.
-- `llm`: `model`, `base_url`, and `api_key` for an OpenAI-compatible endpoint.
+- `llm`: `model`, `base_url`, and `api_key` for an OpenAI-compatible endpoint, plus optional `timeout_seconds` (finite positive number, default `60.0`) and `max_attempts` (integer at least `1`, default `3`); neither field accepts booleans.
 - `agents`: named agent objects with required non-empty `sources`, `target_feed_id`, `prompt`, optional `history_lookback`, `ignore`, and `presets`.
 
 `sources` must be a non-empty list of `{ "kind": "all" }`, `{ "kind": "category", "id": integer }`, or `{ "kind": "feed", "id": integer }`. `all` and `category` select raw RSS entries; `feed` selects entries from a feed. `load_config()` raises `ValueError` for an unknown agent, unknown selected preset, or a missing, empty, malformed, unsupported, or non-integer source; keep configuration parsing library-friendly rather than calling `sys.exit()` there.
 
-The LLM request uses the configured prompt as the system message and all formatted entries as the user message. Both LLM and entry-import requests have a 60-second timeout. LLM `APIError` exceptions are converted to `RuntimeError`; do not silently discard failed generation or import operations.
+The LLM request uses the configured prompt as the system message and all formatted entries as the user message. The LLM timeout applies per attempt. Pass `max_attempts - 1` as the SDK's `max_retries` so it retains its retry policy, backoff, jitter, and `Retry-After` handling. `max_attempts=1` disables LLM retries. Do not retry Miniflux requests or the whole digest as part of this policy.
 
 Imported entries always have status `unread`. The generated URL and external ID are deterministic for the agent, preset, and time-window end date; the publication time is the import time. The external-ID format is `miniflux-summarizer:<agent>:<preset-or-default>:<date>`; retain it to preserve Miniflux-side deduplication on reruns.
 
@@ -128,5 +128,5 @@ Ruff checks `src/` and `tests/` with a 120-character limit. Mypy runs in strict 
 - Miniflux v2.2.16+ required on the server (for the Import Entry API endpoint)
 - Do not add credentials, API keys, or real local configuration files to Git. `.env` and `config.example.json` are intentionally ignored.
 - The current external ID includes the preset: `miniflux-summarizer:<agent>:<preset-or-default>:<date>`.
-- LLM and Miniflux import calls have 60-second timeouts. LLM API failures must remain visible as `RuntimeError`.
+- The Miniflux import timeout remains fixed at 60 seconds. LLM `APIError` exceptions must remain visible as `RuntimeError`; do not silently discard failed generation or import operations.
 - Keep the package compatible with the `miniflux` v1.x version available in nixpkgs.

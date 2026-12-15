@@ -1,4 +1,9 @@
+from functools import partial
 from unittest.mock import MagicMock, patch
+
+import httpx
+import pytest
+from openai import OpenAI
 
 from miniflux_summarizer.llm import generate_summary
 
@@ -49,4 +54,41 @@ def test_generate_summary_passes_model_and_url(MockOpenAI):
         base_url="https://llm.custom.com/v1",
         api_key="key",
         timeout=60.0,
+        max_retries=2,
     )
+
+
+@pytest.mark.parametrize(
+    ("max_attempts", "expected_statuses"),
+    [
+        pytest.param(1, [503], id="one-attempt-disables-retries"),
+        pytest.param(3, [503, 503, 503], id="no-fourth-attempt"),
+        pytest.param(3, [429, 200], id="transient-error-then-success"),
+        pytest.param(3, [401], id="auth-error-is-not-retried"),
+        pytest.param(4, [503, 503, 503, 200], id="four-attempts-allowed"),
+    ],
+)
+def test_generate_summary_sdk_attempts(max_attempts, expected_statuses):
+    statuses = iter(expected_statuses)
+    observed = []
+
+    def respond(request):
+        status = next(statuses, 200)
+        observed.append(status)
+        if status == 200:
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Summary"}}]})
+        # Ask the SDK to retry quickly without replacing its retry logic.
+        return httpx.Response(status, headers={"Retry-After": "0.001"}, json={"error": {"message": "test error"}})
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(respond)) as http_client,
+        patch("miniflux_summarizer.llm.OpenAI", wraps=partial(OpenAI, http_client=http_client)),
+    ):
+        args = ("https://llm.example.com/v1", "test-key", "model", "prompt", "entries")
+        if expected_statuses[-1] == 200:
+            assert generate_summary(*args, max_attempts=max_attempts) == "Summary"
+        else:
+            with pytest.raises(RuntimeError, match=f"LLM API call failed:.*{expected_statuses[-1]}"):
+                generate_summary(*args, max_attempts=max_attempts)
+
+    assert observed == expected_statuses

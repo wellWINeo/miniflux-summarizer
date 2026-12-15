@@ -1,6 +1,10 @@
 import json
 import tempfile
+from functools import partial
 from unittest.mock import MagicMock, patch
+
+import httpx
+from openai import OpenAI
 
 from miniflux_summarizer.cli import main
 
@@ -92,10 +96,16 @@ def test_full_pipeline_category_source():
         assert mock_client.get_feed_entries.call_count == 2
 
 
-def test_full_pipeline_feed_source():
+def test_full_pipeline_feed_source(tmp_path):
     config_data = {
         "miniflux": {"base_url": "https://r.example.com", "api_key": "k"},
-        "llm": {"model": "m", "base_url": "https://api.example.com/v1", "api_key": "k"},
+        "llm": {
+            "model": "m",
+            "base_url": "https://api.example.com/v1",
+            "api_key": "k",
+            "timeout_seconds": 12.5,
+            "max_attempts": 1,
+        },
         "agents": {
             "weekly": {
                 "sources": [{"kind": "feed", "id": 42}],
@@ -105,15 +115,18 @@ def test_full_pipeline_feed_source():
         },
     }
 
-    f = tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False)
-    json.dump(config_data, f)
-    f.close()
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps(config_data))
+
+    def complete(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": "## Newsletter"}}]})
 
     with (
+        httpx.Client(transport=httpx.MockTransport(complete)) as http_client,
+        patch("miniflux_summarizer.llm.OpenAI", wraps=partial(OpenAI, http_client=http_client)) as sdk_constructor,
         patch("miniflux_summarizer.client.miniflux") as mock_mf,
-        patch("miniflux_summarizer.digest.generate_summary", return_value="## Newsletter"),
         patch("miniflux_summarizer.client.httpx.post") as mock_post,
-        patch("sys.argv", ["miniflux-summarizer", "--config", f.name, "--agent", "weekly", "--from=-7d"]),
+        patch("sys.argv", ["miniflux-summarizer", "--config", str(config_path), "--agent", "weekly", "--from=-7d"]),
     ):
         mock_client = MagicMock()
         mock_mf.Client.return_value = mock_client
@@ -137,6 +150,8 @@ def test_full_pipeline_feed_source():
 
         main()
 
+        options = sdk_constructor.call_args.kwargs
+        assert (options.get("timeout"), options.get("max_retries")) == (12.5, 0)
         mock_client.get_feed_entries.assert_called_once()
         call_args = mock_post.call_args
         assert "/v1/feeds/43/entries/import" in call_args[0][0]
