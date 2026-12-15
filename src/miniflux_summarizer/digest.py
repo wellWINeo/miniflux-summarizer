@@ -237,6 +237,8 @@ def run_digest(
         model=config.llm_model,
         system_prompt=system_prompt,
         entries_text=entries_text,
+        timeout_seconds=config.llm_timeout_seconds,
+        max_attempts=config.llm_max_attempts,
     )
 
     html_content = markdown.markdown(summary, extensions=["extra", "toc"])

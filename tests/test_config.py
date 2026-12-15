@@ -42,12 +42,40 @@ def test_load_config_minimal():
     assert cfg.llm_model == "gpt-4o"
     assert cfg.llm_base_url == "https://api.openai.com/v1"
     assert cfg.llm_api_key == "sk-test"
+    assert cfg.llm_timeout_seconds == 60.0
+    assert cfg.llm_max_attempts == 3
     assert cfg.agent_name == "test-agent"
     assert cfg.sources == [{"kind": "category", "id": 10}]
     assert cfg.target_feed_id == 42
     assert cfg.prompt == "Summarize"
     assert cfg.ignore == []
     assert cfg.agent.autoread is False
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [({"timeout_seconds": 9}, (9.0, 3)), ({"max_attempts": 4}, (60.0, 4))],
+)
+def test_load_config_accepts_each_llm_option_independently(settings, expected):
+    data = {**MINIMAL_CONFIG, "llm": {**MINIMAL_CONFIG["llm"], **settings}}
+    cfg = load_config(_write_config(data), "test-agent")
+    assert (cfg.llm_timeout_seconds, cfg.llm_max_attempts) == expected
+
+
+@pytest.mark.parametrize(
+    "value", [True, False, None, "12", [], {}, 0, -0.5, float("nan"), float("inf"), -float("inf"), 10**400],
+)
+def test_load_config_rejects_invalid_llm_timeout(value):
+    data = {**MINIMAL_CONFIG, "llm": {**MINIMAL_CONFIG["llm"], "timeout_seconds": value}}
+    with pytest.raises(ValueError, match=r"llm\.timeout_seconds"):
+        load_config(_write_config(data), "test-agent")
+
+
+@pytest.mark.parametrize("value", [True, False, None, "3", [], {}, 0, -1, 2.5, 3.0])
+def test_load_config_rejects_invalid_llm_max_attempts(value):
+    data = {**MINIMAL_CONFIG, "llm": {**MINIMAL_CONFIG["llm"], "max_attempts": value}}
+    with pytest.raises(ValueError, match=r"llm\.max_attempts"):
+        load_config(_write_config(data), "test-agent")
 
 
 def test_load_config_parses_autoread_true():

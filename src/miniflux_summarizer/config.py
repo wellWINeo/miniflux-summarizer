@@ -1,10 +1,13 @@
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, cast
 
 SourceKind = Literal["all", "category", "feed"]
+DEFAULT_LLM_TIMEOUT_SECONDS = 60.0
+DEFAULT_LLM_MAX_ATTEMPTS = 3
 
 
 class SourceConfig(TypedDict):
@@ -41,6 +44,8 @@ class Config:
     agent_name: str
     agent: AgentConfig
     digest_feed_ids: set[int]
+    llm_timeout_seconds: float = DEFAULT_LLM_TIMEOUT_SECONDS
+    llm_max_attempts: int = DEFAULT_LLM_MAX_ATTEMPTS
 
     @property
     def sources(self) -> list[SourceConfig]:
@@ -143,6 +148,18 @@ def _parse_ignore_rules(value: object, agent_name: str) -> list[dict[str, str]]:
     return rules
 
 
+def _parse_llm_timeout(value: object) -> float:
+    if not isinstance(value, bool) and isinstance(value, (int, float)) and value > 0:
+        try:
+            seconds = float(value)
+        except OverflowError:
+            pass
+        else:
+            if math.isfinite(seconds):
+                return seconds
+    raise ValueError("llm.timeout_seconds must be a finite positive number")
+
+
 def load_config(config_path: Path, agent_name: str, preset_name: str | None = None) -> Config:
     raw = json.loads(Path(config_path).read_text())
 
@@ -198,13 +215,21 @@ def load_config(config_path: Path, agent_name: str, preset_name: str | None = No
         if preset_name not in agent.presets:
             raise ValueError(f"Error: preset '{preset_name}' not found in agent '{agent_name}'")
 
+    llm = raw["llm"]
+    timeout_seconds = _parse_llm_timeout(llm.get("timeout_seconds", DEFAULT_LLM_TIMEOUT_SECONDS))
+    max_attempts: object = llm.get("max_attempts", DEFAULT_LLM_MAX_ATTEMPTS)
+    if isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1:
+        raise ValueError("llm.max_attempts must be an integer greater than or equal to 1")
+
     return Config(
         miniflux_base_url=raw["miniflux"]["base_url"],
         miniflux_api_key=raw["miniflux"]["api_key"],
-        llm_model=raw["llm"]["model"],
-        llm_base_url=raw["llm"]["base_url"],
-        llm_api_key=raw["llm"]["api_key"],
+        llm_model=llm["model"],
+        llm_base_url=llm["base_url"],
+        llm_api_key=llm["api_key"],
         agent_name=agent_name,
         agent=agent,
         digest_feed_ids=digest_feed_ids,
+        llm_timeout_seconds=timeout_seconds,
+        llm_max_attempts=max_attempts,
     )

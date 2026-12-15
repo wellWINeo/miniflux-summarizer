@@ -58,7 +58,9 @@ miniflux-summarizer --config config.json --agent tech-monthly --from=-1m
   "llm": {
     "model": "gpt-4o",
     "base_url": "https://api.openai.com/v1",
-    "api_key": "sk-XXXX"
+    "api_key": "sk-XXXX",
+    "timeout_seconds": 60.0,
+    "max_attempts": 3
   },
   "agents": {
     "tech-daily": {
@@ -85,6 +87,17 @@ miniflux-summarizer --config config.json --agent tech-monthly --from=-1m
   }
 }
 ```
+
+### LLM timeout and retries
+
+Both fields in the top-level `llm` object are optional:
+
+| Field | Description |
+|-------|-------------|
+| `timeout_seconds` | Per-attempt timeout in seconds, not a deadline for the whole digest. A finite positive JSON number; defaults to `60.0`. |
+| `max_attempts` | Total LLM attempts, including the initial request. A JSON integer of at least `1`; defaults to `3` (initial request plus up to two retries). Set to `1` to disable retries. |
+
+The OpenAI SDK decides which failures to retry and handles exponential backoff with jitter and `Retry-After`. These settings do not affect Miniflux requests or retry the whole digest.
 
 ### Agent modes
 
